@@ -136,25 +136,32 @@ function LernModus() {
     };
   }, [id]);
 
-  const queue = useMemo(() => {
-    if (!cards) return [];
-    const now = Date.now();
-    const due = cards.filter((c) => new Date(c.progress[direction].due_at).getTime() <= now);
-    return due.sort(
-      (a, b) =>
-        a.progress[direction].level - b.progress[direction].level ||
-        new Date(a.progress[direction].due_at).getTime() -
-          new Date(b.progress[direction].due_at).getTime(),
-    );
-  }, [cards, direction]);
+  const [sessionIds, setSessionIds] = useState<string[]>([]);
+  const cardsLoaded = cards !== null;
 
-  const card = queue[index];
-
+  // Sitzungsliste: fällige Karten beim Start; „Nicht gewusst" kommt in derselben Runde erneut.
   useEffect(() => {
+    if (!cards) return;
+    const now = Date.now();
+    const due = cards
+      .filter((c) => new Date(c.progress[direction].due_at).getTime() <= now)
+      .sort(
+        (a, b) =>
+          a.progress[direction].level - b.progress[direction].level ||
+          new Date(a.progress[direction].due_at).getTime() -
+            new Date(b.progress[direction].due_at).getTime(),
+      );
+    setSessionIds(due.map((c) => c.id));
     setIndex(0);
     setRevealed(false);
     setDone(0);
-  }, [direction]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardsLoaded, direction]);
+
+  const card = useMemo(() => {
+    const cid = sessionIds[index];
+    return cid ? cards?.find((c) => c.id === cid) : undefined;
+  }, [sessionIds, index, cards]);
 
   async function rate(known: boolean) {
     if (!card || !user) return;
@@ -175,6 +182,7 @@ function LernModus() {
           : c,
       ),
     );
+    if (!known) setSessionIds((ids) => [...ids, card.id]);
     setRevealed(false);
     setIndex((i) => i + 1);
     setDone((d) => d + 1);
@@ -188,7 +196,7 @@ function LernModus() {
     }
   }
 
-  const total = queue.length + done;
+  const total = sessionIds.length;
   const front = card ? (direction === "de_ro" ? card.de : card.ro) : "";
   const back = card ? (direction === "de_ro" ? card.ro : card.de) : "";
 
@@ -323,7 +331,7 @@ function LernModus() {
               </button>
             </div>
             <div className="mt-3 flex items-center justify-between pb-4 text-[11px] text-muted-foreground">
-              <span>Nächste Wiederholung: {intervalLabel(card.progress[direction].level + 1)}</span>
+              <span>Nicht gewusst: gleich nochmal · Gewusst: {intervalLabel(card.progress[direction].level + 1)}</span>
               <span className="font-medium text-primary">
                 Stufe {card.progress[direction].level}
               </span>
