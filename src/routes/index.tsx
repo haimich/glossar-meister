@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { AppShell } from "@/components/AppShell";
 import { parseCsv } from "@/lib/csv";
@@ -49,6 +50,7 @@ function GlossarePage() {
   const [name, setName] = useState("");
   const [importTarget, setImportTarget] = useState("");
   const [importInfo, setImportInfo] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<GlossaryRow | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const { data: glossaries = [], isLoading } = useQuery({
@@ -76,6 +78,38 @@ function GlossarePage() {
     onSuccess: () => {
       setName("");
       setShowNew(false);
+      qc.invalidateQueries({ queryKey: ["glossaries"] });
+    },
+  });
+
+  const deleteGlossary = useMutation({
+    mutationFn: async (g: GlossaryRow) => {
+      const { data: termRows } = await supabase
+        .from("terms")
+        .select("id")
+        .eq("glossary_id", g.id);
+      const { error } = await supabase.from("glossaries").delete().eq("id", g.id);
+      if (error) throw error;
+      // Offline-Daten dieses Glossars ebenfalls entfernen, damit nichts nachhängt.
+      localStorage.removeItem(`terma:cards:${g.id}`);
+      const gone = new Set((termRows ?? []).map((t) => t.id));
+      if (gone.size > 0) {
+        try {
+          const queue = JSON.parse(localStorage.getItem("terma:queue") ?? "[]") as {
+            term_id: string;
+          }[];
+          const kept = queue.filter((q) => !gone.has(q.term_id));
+          if (kept.length !== queue.length) {
+            if (kept.length === 0) localStorage.removeItem("terma:queue");
+            else localStorage.setItem("terma:queue", JSON.stringify(kept));
+          }
+        } catch {
+          // kaputte Warteschlange wird hier ignoriert
+        }
+      }
+    },
+    onSuccess: () => {
+      setPendingDelete(null);
       qc.invalidateQueries({ queryKey: ["glossaries"] });
     },
   });
@@ -224,9 +258,19 @@ function GlossarePage() {
                 <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-primary to-accent font-display text-sm font-semibold text-primary-foreground">
                   {initials(g.name)}
                 </div>
-                <span className="min-w-0 justify-self-end rounded-full bg-card/70 px-2.5 py-1 text-[11px] font-medium text-muted-foreground ring-1 ring-black/5">
-                  {g.terms?.[0]?.count ?? 0} Begriffe
-                </span>
+                <div className="flex min-w-0 items-center justify-end gap-1.5">
+                  <span className="min-w-0 truncate rounded-full bg-card/70 px-2.5 py-1 text-[11px] font-medium text-muted-foreground ring-1 ring-black/5">
+                    {g.terms?.[0]?.count ?? 0} Begriffe
+                  </span>
+                  <button
+                    className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                    aria-label={`Glossar ${g.name} löschen`}
+                    title="Glossar löschen"
+                    onClick={() => setPendingDelete(g)}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
               <Link
                 to="/glossar/$id"
@@ -254,6 +298,47 @@ function GlossarePage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-foreground/20 px-4 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPendingDelete(null);
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-glossary-title"
+            aria-describedby="delete-glossary-description"
+            className="glass w-full max-w-md rounded-2xl p-5 shadow-xl"
+          >
+            <h2 id="delete-glossary-title" className="font-display text-lg font-semibold">
+              Glossar löschen?
+            </h2>
+            <p
+              id="delete-glossary-description"
+              className="mt-2 text-sm leading-relaxed text-muted-foreground"
+            >
+              „{pendingDelete.name}" wird dauerhaft gelöscht. Alle {pendingDelete.terms?.[0]?.count ?? 0}{" "}
+              Begriffe und die zugehörigen Lernfortschritte gehen dabei verloren.
+            </p>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button className="btn-ghost" onClick={() => setPendingDelete(null)}>
+                Abbrechen
+              </button>
+              <button
+                className="rounded-xl bg-destructive px-4 py-2.5 text-sm font-semibold text-destructive-foreground disabled:opacity-55"
+                disabled={deleteGlossary.isPending}
+                onClick={() => deleteGlossary.mutate(pendingDelete)}
+              >
+                Löschen
+              </button>
+            </div>
+          </section>
         </div>
       )}
     </AppShell>
